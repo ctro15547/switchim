@@ -1,0 +1,10 @@
+switchd/bin/
+switchd/dist/
+openidea-ext/dist/
+vscode-ext/out/
+vscode-ext/node_modules/
+vscode-ext/*.vsix
+.DS_Store
+.openidea/
+.zcode/
+*.exe~

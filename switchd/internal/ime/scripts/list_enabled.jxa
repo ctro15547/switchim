@@ -1,0 +1,20 @@
+ObjC.import('Carbon');
+
+function toJS(x) {
+  if (x === undefined || x === null) return null;
+  try { var o = ObjC.castRefToObject(x); if (o) { var j = o.js; if (typeof j === 'string') return j; } } catch (e) {}
+  return null;
+}
+
+function run() {
+  var list = ObjC.castRefToObject($.TISCreateInputSourceList($(), false));
+  var n = Number(list.count);
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    var s = list.objectAtIndex(i);
+    var id = toJS($.TISGetInputSourceProperty(s, $.kTISPropertyInputSourceID));
+    var name = toJS($.TISGetInputSourceProperty(s, $.kTISPropertyLocalizedName));
+    out.push((id || '?') + '\t' + (name || '?'));
+  }
+  return out.join('\n');
+}

@@ -1,0 +1,124 @@
+{
+  "name": "vim-ime-switcher",
+  "displayName": "Vim IME Switcher (switchd client)",
+  "description": "Switch input method on Vim mode changes, decided by switchd's text-aware strategy chain (comment CJK, line density, file type).",
+  "version": "0.2.7",
+  "publisher": "switchim",
+  "private": true,
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "vimIme.enable",
+        "title": "Vim IME: Enable auto switching"
+      },
+      {
+        "command": "vimIme.disable",
+        "title": "Vim IME: Disable auto switching"
+      },
+      {
+        "command": "vimIme.overrideZh",
+        "title": "Vim IME: Override -> Chinese (until cleared)"
+      },
+      {
+        "command": "vimIme.overrideEn",
+        "title": "Vim IME: Override -> English (until cleared)"
+      },
+      {
+        "command": "vimIme.overrideAuto",
+        "title": "Vim IME: Clear override (back to auto)"
+      }
+    ],
+    "configuration": {
+      "title": "Vim IME Switcher",
+      "properties": {
+        "vimIme.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Master switch for automatic input-method changes."
+        },
+        "vimIme.endpoint": {
+          "type": "string",
+          "default": "",
+          "description": "switchd base URL, e.g. http://127.0.0.1:41110. Empty = discover from ~/.switchd/endpoint.json, falling back to port 41110."
+        },
+        "vimIme.pollIntervalMs": {
+          "type": "number",
+          "default": 100,
+          "description": "How often (ms) to poll switchd's vim phase signal for mode transitions."
+        },
+        "vimIme.commentPrefixes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "//",
+            "///",
+            "#",
+            "/*",
+            "*",
+            "<!--",
+            "--",
+            "%",
+            ";"
+          ],
+          "description": "Line prefixes treated as comments by the Phase-1 heuristic (checked against the trimmed line)."
+        },
+        "vimIme.sendLineText": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send the text before the cursor to switchd so all text strategies are evaluated in one place. Turn off to send only a precomputed ratio."
+        },
+        "vimIme.lookBehindChars": {
+          "type": "number",
+          "default": 200,
+          "description": "How many characters before the cursor to consider (walking back over preceding non-blank lines). 0 disables cross-line look-behind."
+        },
+        "vimIme.lookAheadChars": {
+          "type": "number",
+          "default": 80,
+          "description": "When the cursor has nothing meaningful before it (vim I / line start), the line-context fallback judges this many characters after the cursor instead of the whole line."
+        },
+        "vimIme.cursorIndicator": {
+          "type": "boolean",
+          "default": true,
+          "description": "Overlay a colored outline on the cursor in insert mode: red = Chinese, green = English."
+        },
+        "vimIme.cursorColorZh": {
+          "type": "string",
+          "default": "#ff5c5c",
+          "description": "Outline color shown when the Chinese IME is active."
+        },
+        "vimIme.cursorColorEn": {
+          "type": "string",
+          "default": "#2fd05a",
+          "description": "Outline color shown when the English layout is active."
+        },
+        "vimIme.blurSwitchIM": {
+          "type": "boolean",
+          "default": true,
+          "description": "When focus leaves the editor (terminal, other apps), switch to Chinese and clear the cursor outline; switch back to English when focus returns to the editor."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -w -p ./"
+  },
+  "devDependencies": {
+    "@types/node": "^18.19.0",
+    "@types/vscode": "^1.80.0",
+    "typescript": "^5.4.0"
+  }
+}

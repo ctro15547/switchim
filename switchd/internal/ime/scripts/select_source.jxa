@@ -1,0 +1,36 @@
+ObjC.import('Carbon');
+
+function toJS(x) {
+  if (x === undefined || x === null) return null;
+  try { var o = ObjC.castRefToObject(x); if (o) { var j = o.js; if (typeof j === 'string') return j; } } catch (e) {}
+  return null;
+}
+
+function run(argv) {
+  var target = argv[0];
+  // Pass 1: enabled sources only (selectable). Pass 2: also installed but
+  // disabled sources, so callers get a precise error instead of NOT_FOUND
+  // for a source that merely needs enabling in System Settings.
+  var scopes = [false, true];
+  for (var t = 0; t < scopes.length; t++) {
+    var list = ObjC.castRefToObject($.TISCreateInputSourceList($(), scopes[t]));
+    var n = Number(list.count);
+    for (var i = 0; i < n; i++) {
+      var s = list.objectAtIndex(i);
+      if (toJS($.TISGetInputSourceProperty(s, $.kTISPropertyInputSourceID)) === target) {
+        var st = $.TISSelectInputSource(s);
+        return st === 0 ? 'OK' : 'ERR:' + st;
+      }
+    }
+    if (t === 0) {
+      var all = ObjC.castRefToObject($.TISCreateInputSourceList($(), true));
+      var found = false;
+      for (var j = 0; j < Number(all.count); j++) {
+        var s2 = all.objectAtIndex(j);
+        if (toJS($.TISGetInputSourceProperty(s2, $.kTISPropertyInputSourceID)) === target) { found = true; break; }
+      }
+      if (!found) return 'NOT_FOUND';
+    }
+  }
+  return 'NOT_FOUND';
+}

@@ -1,0 +1,13 @@
+ObjC.import('Carbon');
+
+function toJS(x) {
+  if (x === undefined || x === null) return null;
+  try { var o = ObjC.castRefToObject(x); if (o) { var j = o.js; if (typeof j === 'string') return j; } } catch (e) {}
+  return null;
+}
+
+function run() {
+  var cur = $.TISCopyCurrentKeyboardInputSource();
+  var id = toJS($.TISGetInputSourceProperty(cur, $.kTISPropertyInputSourceID));
+  return id || 'READ_FAILED';
+}
