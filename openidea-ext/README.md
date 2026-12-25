@@ -3,6 +3,10 @@
 [OpenIDEA](https://github.com/l0ng-ai/openidea) 内置 vim 模式的输入法自动切换插件，是
 [switchim](../../) 的第三个客户端（macOS/Windows daemon + VSCode 扩展之后）。
 
+> **前置条件：必须在本机运行 switchd**（托盘 App `switchim.exe` / `SwitchIM.app`）。
+> 插件本身不含输入法切换能力，只负责监听 vim 模式变化并向本机 daemon 请求决策；
+> daemon 不在线时插件静默降级，输入法不会切换。
+
 离开插入模式自动切英文；进入插入模式时**按光标处的文字**智能决策——中文注释里上中文，
 代码行保持英文。决策由本机 [switchd](../switchd/) 完成（`127.0.0.1:41110/v1/decide`），
 与 VSCode 扩展共用同一决策大脑和策略链。
@@ -50,6 +54,12 @@ Settings › Plugins › Install Plugin from Disk…，选择 `dist/` 下的插�
 
 - `events` + `events.input` —— 订阅 vim 模式变化事件
 - `editor.read` —— 读取光标前后文本做决策
-- `net:127.0.0.1` —— 调本机 switchd
+- `net:127.0.0.1` —— **仅**访问本机回环地址 `http://127.0.0.1:41110` 的 switchd 决策服务，不访问外网
 
 前提：托盘 App（switchim.exe）在运行；OpenIDEA 的 vim 模式已开启（Tools › Vim）。
+
+### 获取 switchd
+
+switchd 随 [switchim](https://github.com/ctro15547/switchim) 仓库的 GitHub Release 附件分发
+（macOS 的 `SwitchIM.app` / Windows 的 `switchim.exe`），也可以从源码构建（见仓库根
+README 的「快速开始」）。macOS 与 Windows 均已支持。

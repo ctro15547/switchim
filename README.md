@@ -46,6 +46,15 @@ cd switchd && ./build_app.sh
 
 App 内置同一 daemon 核心（`internal/daemon` 包），与 CLI 版 `./bin/switchd` 完全等价，可互换使用。
 
+> **分发与首次打开（macOS）**
+>
+> 当前构建为 ad-hoc 签名（无 Apple 开发者证书），且仅支持 **Apple Silicon（M 系列）** 芯片，Intel Mac 无法运行。
+>
+> 从网络下载后 Gatekeeper 会拦截，请任选其一：
+>
+> - 在「应用程序」里右键 `SwitchIM.app` → 打开 → 确认打开
+> - 终端执行：`xattr -dr com.apple.quarantine /Applications/SwitchIM.app`
+
 ## 快速开始（Windows App 版）
 
 前提：机器上要有英文键盘和中文输入法两个 HKL。Windows 默认预装美式键盘（`04090409`）+ 微软拼音（`08040804`），通常无需把英语加进语言列表即可互切；若 daemon 启动日志警告「未检测到英文键盘」（列表里只有微软拼音的极简系统），再去 设置 → 时间和语言 → 语言和区域 添加「英语(美国)」。装了搜狗的话其 ID 为 `E0200804`，托盘菜单里选一下即改绑。
@@ -197,7 +206,7 @@ OpenIDEA（内置 vim 模式的开源 IDE）没有 VSCodeVim 那样的钩子可�
 - 失焦/回归：插件 API 拿不到失焦事件，由 daemon 前台监视兜底（OpenIDEA 在默认监视列表，见上一节）；
 - 已知延迟：前端事件攒批 500ms 才到达插件，Esc 后切英文最坏慢半秒。
 
-构建插件后，选择 OpenIDEA › Settings › Plugins › Install Plugin from Disk… 安装 `openidea-ext/dist/` 下生成的插件包，或在开发时运行 `openidea-plugin link` 并 Reload。安装时确认四项权限：`events` / `events.input`（订阅 vim 模式变化）、`editor.read`（读光标前后文本）、`net:127.0.0.1`（调本机 switchd）。前提：daemon 在运行，OpenIDEA 的 vim 模式已开启（Tools › Vim）。开发与构建细节见 `openidea-ext/README.md`。
+构建插件后，选择 OpenIDEA › Settings › Plugins › Install Plugin from Disk… 安装 `openidea-ext/dist/` 下生成的插件包，或在开发时运行 `openidea-plugin link` 并 Reload。安装时确认四项权限：`events` / `events.input`（订阅 vim 模式变化）、`editor.read`（读光标前后文本）、`net:127.0.0.1`（**仅**访问本机 `http://127.0.0.1:41110` 的 switchd 决策服务，不访问外网）。前提：daemon 在运行，OpenIDEA 的 vim 模式已开启（Tools › Vim）。daemon 随本仓库 GitHub Release 附件分发（`SwitchIM.app` / `switchim.exe`），也可从源码构建。开发与构建细节见 `openidea-ext/README.md`。
 
 ## HTTP API（仅 127.0.0.1）
 
