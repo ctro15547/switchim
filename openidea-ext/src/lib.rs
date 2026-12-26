@@ -24,8 +24,6 @@ const COMMENT_PREFIXES: [&str; 9] = ["//", "///", "#", "/*", "*", "<!--", "--", 
 const LOOK_BEHIND_CHARS: usize = 200;
 /// 光标后窗口字符数（line-context 兜底用），同 `vimIme.lookAheadChars` 默认值。
 const LOOK_AHEAD_CHARS: usize = 80;
-/// 行文本字段的最大长度，同 vscode-ext 的截断值。
-const MAX_LINE_TEXT: usize = 500;
 
 #[derive(Default)]
 pub struct Main;
@@ -108,6 +106,10 @@ fn decide(payload: &serde_json::Value) -> Result<(), String> {
 }
 
 /// 从聚焦编辑器提取 features JSON。失败只影响本次决策质量，不致命。
+///
+/// 原始编辑器文本只留在 WASM 组件内用于计算派生特征，绝不通过回环 HTTP
+/// 发送：请求体只含布尔标志与比例（顶层 `inComment` / `commentHasCJK` /
+/// `lineCJKRatio`，以及 `signals` 对象）。
 fn features_of(editor: &TextEditor) -> Result<serde_json::Value, String> {
     let document = editor.document().map_err(|e| e.to_string())?;
     let selections = editor.selections().map_err(|e| e.to_string())?;
@@ -125,6 +127,8 @@ fn features_of(editor: &TextEditor) -> Result<serde_json::Value, String> {
 }
 
 /// 特征提取，逐条对应 vscode-ext/src/features.ts（纯函数，无副作用）。
+/// 与 VSCode 客户端不同，这里不把原始行文本/光标前后文本放进 JSON，
+/// 只发送组件内算好的派生布尔值与比例。
 fn features(text: &str, line: u32, character_utf16: u32, file_type: &str) -> serde_json::Value {
     // CodeMirror 的文本用 \n 分行；0-based 行号越界按末行处理。
     let lines: Vec<&str> = text.split('\n').collect();
@@ -138,15 +142,25 @@ fn features(text: &str, line: u32, character_utf16: u32, file_type: &str) -> ser
         .map(|p| has_cjk(prefix.trim_start()[p.len()..].trim_start()))
         .unwrap_or(false);
 
+    let after_window = take_chars(&current[prefix_end..], LOOK_AHEAD_CHARS);
+    let before_char = last_char_before_cursor(&lines, line_idx, prefix_end, LOOK_BEHIND_CHARS);
+
     json!({
         "fileType": file_type,
         "inComment": comment_prefix.is_some(),
         "commentHasCJK": comment_has_cjk,
         "lineCJKRatio": cjk_ratio(prefix),
-        "lineText": take_chars(prefix, MAX_LINE_TEXT),
-        "fullLineText": take_chars(current, MAX_LINE_TEXT),
-        "afterCursorText": take_chars(&current[prefix_end..], LOOK_AHEAD_CHARS),
-        "beforeCursorText": text_before_cursor(&lines, line_idx, prefix_end, LOOK_BEHIND_CHARS),
+        "signals": {
+            "charBeforeCJK": before_char.is_some_and(is_cjk),
+            "charBeforeAlnum": before_char.is_some_and(is_word_char),
+            "linePrefixHasCJK": has_cjk(prefix),
+            "linePrefixHasAlnum": has_alnum(prefix),
+            "lineEmpty": current.is_empty(),
+            "lineHasCJK": has_cjk(current),
+            "afterCursorHasText": !after_window.is_empty(),
+            "afterCursorCJKRatio": cjk_ratio(&after_window),
+            "fullLineCJKRatio": cjk_ratio(current),
+        },
     })
 }
 
@@ -157,6 +171,15 @@ fn is_cjk(c: char) -> bool {
 
 fn has_cjk(s: &str) -> bool {
     s.chars().any(is_cjk)
+}
+
+/// 英文/数字/下划线，与 daemon 的 endsWithAlnum / containsAlnum 同源（仅 ASCII）。
+fn is_word_char(c: char) -> bool {
+    c == '_' || c.is_ascii_alphanumeric()
+}
+
+fn has_alnum(s: &str) -> bool {
+    s.chars().any(is_word_char)
 }
 
 /// 忽略空白后的 CJK 占比；空串为 0。
@@ -200,13 +223,19 @@ fn take_chars(s: &str, max: usize) -> String {
     s.chars().take(max).collect()
 }
 
-/// 光标前文本：当前行前缀 + 逐行向上回看非空行，空行截断（段落分隔），
-/// 总长超过 max_chars 时取末尾。对齐 vscode-ext 的 textBeforeCursor。
-fn text_before_cursor(lines: &[&str], line_idx: usize, prefix_byte: usize, max_chars: usize) -> String {
+/// 光标前文本中最后一个非空白字符：当前行前缀 + 逐行向上回看非空行，
+/// 空行截断（段落分隔），总长超过 max_chars 时只看末尾 max_chars 个字符。
+/// 与旧版 text_before_cursor 同口径；回看文本只在组件内使用，不发送。
+fn last_char_before_cursor(
+    lines: &[&str],
+    line_idx: usize,
+    prefix_byte: usize,
+    max_chars: usize,
+) -> Option<char> {
     if max_chars == 0 {
-        return String::new();
+        return None;
     }
-    let mut parts: Vec<String> = vec![lines[line_idx][..prefix_byte].to_string()];
+    let mut parts: Vec<&str> = vec![&lines[line_idx][..prefix_byte]];
     let mut cur = line_idx;
     while cur > 0 {
         let joined: usize = parts.iter().map(|p| p.chars().count()).sum();
@@ -218,15 +247,10 @@ fn text_before_cursor(lines: &[&str], line_idx: usize, prefix_byte: usize, max_c
         if text.trim().is_empty() {
             break;
         }
-        parts.insert(0, text.to_string());
+        parts.insert(0, text);
     }
     let joined = parts.join("\n");
-    let total = joined.chars().count();
-    if total <= max_chars {
-        joined
-    } else {
-        joined.chars().skip(total - max_chars).collect()
-    }
+    joined.chars().rev().take(max_chars).find(|c| !c.is_whitespace())
 }
 
 register_plugin!(Main);
@@ -266,6 +290,24 @@ mod tests {
         });
     }
 
+    const RAW_TEXT_FIELDS: [&str; 4] =
+        ["lineText", "fullLineText", "afterCursorText", "beforeCursorText"];
+
+    fn assert_no_raw_text(features: &serde_json::Value) {
+        assert!(features.is_object(), "features must be an object");
+        for key in RAW_TEXT_FIELDS {
+            assert!(
+                features.get(key).is_none(),
+                "raw text field {key} must not be sent"
+            );
+        }
+    }
+
+    fn approx(value: &serde_json::Value, want: f64) {
+        let got = value.as_f64().expect("expected number");
+        assert!((got - want).abs() < 1e-9, "got {got}, want {want}");
+    }
+
     #[test]
     fn entering_insert_on_a_chinese_comment_decides_zh_features() {
         let host = mock();
@@ -283,12 +325,106 @@ mod tests {
         let captured = requests.borrow();
         assert_eq!(captured.len(), 1);
         assert_eq!(captured[0].url, "http://127.0.0.1:41110/v1/decide");
-        let body: serde_json::Value = serde_json::from_slice(captured[0].body.as_ref().unwrap()).unwrap();
+        let wire = String::from_utf8_lossy(captured[0].body.as_ref().unwrap());
+        // 原始编辑器文本只留在 WASM 组件内，不应出现在回环 HTTP 请求体里。
+        assert!(
+            !wire.contains("中文注释"),
+            "editor text must not appear on the wire: {wire}"
+        );
+        let body: serde_json::Value = serde_json::from_str(&wire).unwrap();
         assert_eq!(body["event"], "enter-insert");
-        assert_eq!(body["features"]["fileType"], "go");
-        assert_eq!(body["features"]["inComment"], true);
-        assert_eq!(body["features"]["commentHasCJK"], true);
-        assert_eq!(body["features"]["beforeCursorText"], "// 中文注释");
+        let f = &body["features"];
+        assert_no_raw_text(f);
+        assert_eq!(f["fileType"], "go");
+        assert_eq!(f["inComment"], true);
+        assert_eq!(f["commentHasCJK"], true);
+        approx(&f["lineCJKRatio"], 4.0 / 6.0);
+        assert_eq!(f["signals"]["charBeforeCJK"], true);
+        assert_eq!(f["signals"]["charBeforeAlnum"], false);
+        assert_eq!(f["signals"]["linePrefixHasCJK"], true);
+        assert_eq!(f["signals"]["linePrefixHasAlnum"], false);
+        assert_eq!(f["signals"]["lineEmpty"], false);
+        assert_eq!(f["signals"]["lineHasCJK"], true);
+        assert_eq!(f["signals"]["afterCursorHasText"], false);
+        approx(&f["signals"]["afterCursorCJKRatio"], 0.0);
+        approx(&f["signals"]["fullLineCJKRatio"], 4.0 / 6.0);
+    }
+
+    #[test]
+    fn features_emit_only_derived_signals_for_code_and_cjk() {
+        // 光标在 "const x = 1" 之后（分号前）：继续写代码/英文。
+        let f = features("const x = 1; // 中文注释", 0, 11, "go");
+        assert_no_raw_text(&f);
+        assert_eq!(f["fileType"], "go");
+        assert_eq!(f["inComment"], false);
+        assert_eq!(f["commentHasCJK"], false);
+        approx(&f["lineCJKRatio"], 0.0);
+        assert_eq!(f["signals"]["charBeforeAlnum"], true);
+        assert_eq!(f["signals"]["charBeforeCJK"], false);
+        assert_eq!(f["signals"]["linePrefixHasCJK"], false);
+        assert_eq!(f["signals"]["linePrefixHasAlnum"], true);
+        assert_eq!(f["signals"]["lineEmpty"], false);
+        assert_eq!(f["signals"]["lineHasCJK"], true);
+        assert_eq!(f["signals"]["afterCursorHasText"], true);
+        // 光标后窗口是 "; // 中文注释"：4 个 CJK / 7 个非空白字符。
+        approx(&f["signals"]["afterCursorCJKRatio"], 4.0 / 7.0);
+        // 整行 "const x = 1; // 中文注释"：4 个 CJK / 15 个非空白字符。
+        approx(&f["signals"]["fullLineCJKRatio"], 4.0 / 15.0);
+    }
+
+    #[test]
+    fn features_line_start_and_empty_line_signals() {
+        // vim I / 行首：前缀为空，整行中文，光标后窗口就是整行。
+        let f = features("这一行几乎全是中文字符", 0, 0, "markdown");
+        assert_no_raw_text(&f);
+        approx(&f["lineCJKRatio"], 0.0);
+        assert_eq!(f["signals"]["charBeforeCJK"], false);
+        assert_eq!(f["signals"]["charBeforeAlnum"], false);
+        assert_eq!(f["signals"]["linePrefixHasCJK"], false);
+        assert_eq!(f["signals"]["linePrefixHasAlnum"], false);
+        assert_eq!(f["signals"]["lineEmpty"], false);
+        assert_eq!(f["signals"]["lineHasCJK"], true);
+        assert_eq!(f["signals"]["afterCursorHasText"], true);
+        approx(&f["signals"]["afterCursorCJKRatio"], 1.0);
+        approx(&f["signals"]["fullLineCJKRatio"], 1.0);
+
+        // 空行：无任何文字信号，daemon 走文件类型规则。
+        let f = features("", 0, 0, "markdown");
+        assert_eq!(f["signals"]["lineEmpty"], true);
+        assert_eq!(f["signals"]["lineHasCJK"], false);
+        assert_eq!(f["signals"]["afterCursorHasText"], false);
+        approx(&f["signals"]["afterCursorCJKRatio"], 0.0);
+        approx(&f["signals"]["fullLineCJKRatio"], 0.0);
+    }
+
+    #[test]
+    fn features_after_cursor_window_is_bounded() {
+        // 光标在行首，中文在 80 字符窗口之外：窗口比例 0，整行比例 > 0。
+        let text = format!("{}中文", "a".repeat(LOOK_AHEAD_CHARS + 10));
+        let f = features(&text, 0, 0, "go");
+        assert_eq!(f["signals"]["afterCursorHasText"], true);
+        approx(&f["signals"]["afterCursorCJKRatio"], 0.0);
+        assert!(f["signals"]["fullLineCJKRatio"].as_f64().unwrap() > 0.0);
+        assert_eq!(f["signals"]["lineHasCJK"], true);
+    }
+
+    #[test]
+    fn features_before_cursor_walks_back_across_lines() {
+        // 当前行前缀只有空白：向上回看上一非空行的最后一个非空白字符。
+        let f = features("上一行中文\n   ", 1, 3, "go");
+        assert_eq!(f["signals"]["charBeforeCJK"], true);
+        assert_eq!(f["signals"]["charBeforeAlnum"], false);
+        assert_eq!(f["signals"]["linePrefixHasCJK"], false);
+        assert_eq!(f["signals"]["lineEmpty"], false);
+        assert_eq!(f["signals"]["lineHasCJK"], false);
+        // 空行截断回看：上一行是空行，不带更早的中文。
+        let f = features("上一行中文\n\n   ", 2, 3, "go");
+        assert_eq!(f["signals"]["charBeforeCJK"], false);
+        assert_eq!(f["signals"]["charBeforeAlnum"], false);
+        // 上一行最后一个非空白字符是英文/数字/下划线。
+        let f = features("abc\n   ", 1, 3, "go");
+        assert_eq!(f["signals"]["charBeforeCJK"], false);
+        assert_eq!(f["signals"]["charBeforeAlnum"], true);
     }
 
     #[test]
@@ -340,19 +476,21 @@ mod tests {
         let text = "上一段。\n\n代码前一行\nconst x = 1;";
         let lines: Vec<&str> = text.split('\n').collect();
         // 末行行首：向上回看一行，遇空行截断（空行本身在更上方才截断）。
-        let got = text_before_cursor(&lines, 3, 0, 200);
-        assert_eq!(got, "代码前一行\n");
+        assert_eq!(last_char_before_cursor(&lines, 3, 0, 200), Some('行'));
         // 空行行首：空行是"当前行"，不拦住它上面的非空行。
-        let got = text_before_cursor(&lines, 1, 0, 200);
-        assert_eq!(got, "上一段。\n");
+        assert_eq!(last_char_before_cursor(&lines, 1, 0, 200), Some('。'));
+        // 当前行有前缀时取当前行最后一个非空白字符。
+        assert_eq!(last_char_before_cursor(&lines, 3, "const ".len(), 200), Some('t'));
     }
 
     #[test]
     fn before_cursor_is_capped_to_max_chars() {
         let text = "五五四五四五五四五\nconst x;";
         let lines: Vec<&str> = text.split('\n').collect();
-        let got = text_before_cursor(&lines, 1, 0, 6);
-        assert_eq!(got, "四五五四五\n");
+        assert_eq!(last_char_before_cursor(&lines, 1, 0, 6), Some('五'));
+        assert_eq!(last_char_before_cursor(&lines, 1, 0, 0), None);
+        let blank = vec!["   "];
+        assert_eq!(last_char_before_cursor(&blank, 0, 3, 200), None);
     }
 
     #[test]
@@ -372,6 +510,8 @@ mod tests {
         assert_eq!(detect_comment_prefix("const x = 1;", &prefixes), None);
         assert!(has_cjk("前缀 text"));
         assert!(!has_cjk("plain ascii"));
+        assert!(has_alnum("abc_1"));
+        assert!(!has_alnum("中文 !!"));
         assert!((cjk_ratio("中文 abc") - 0.4).abs() < 1e-9);
         assert_eq!(cjk_ratio("   "), 0.0);
     }

@@ -21,7 +21,7 @@ vscode-ext/           VSCode 薄客户端（TypeScript，零运行时依赖）
   src/features.ts     特征提取（注释检测 / CJK 密度，纯函数）
   src/client.ts       零依赖 HTTP 客户端
 openidea-ext/         OpenIDEA 插件（Rust/WASM，官方 input-mode-changed 事件直驱）
-  src/lib.rs          事件处理 + 特征提取（与 vscode-ext 同款启发式）
+  src/lib.rs          事件处理 + 组件内派生特征（只发送布尔/比例，不发原始文本）
   dist/plugin.wasm    运行构建命令后生成的插件产物
 ```
 
@@ -201,12 +201,14 @@ OpenIDEA 的插件 API（v0.1.40）拿不到编辑器失焦和窗口失焦事件
 
 OpenIDEA（内置 vim 模式的开源 IDE）没有 VSCodeVim 那样的钩子可借，但官方插件 API（1.4+）把模式变化直接递给插件：`input-mode-changed` 事件自带 `{path, mode, sub}`，进插入时 `document()` + `selections()` 直接读光标上下文——**不需要握手、不需要轮询**，链路比 VSCode 短得多。
 
-- 进入插入：按 vscode-ext 同款启发式提取特征（注释前缀 / CJK 密度 / 跨行回看，默认参数一致），POST `/v1/decide` 二次决策；
+- 进入插入：在 WASM 组件内按 vscode-ext 同款启发式提取**派生特征**（注释前缀 / CJK 密度 / 跨行回看，默认参数一致），只发送布尔值与比例（`lineCJKRatio` + `signals`），**原始编辑器文本不通过回环 HTTP 发送**，POST `/v1/decide` 二次决策；
 - 离开插入：POST `leave-insert`，daemon 无条件切英文；
 - 失焦/回归：插件 API 拿不到失焦事件，由 daemon 前台监视兜底（OpenIDEA 在默认监视列表，见上一节）；
 - 已知延迟：前端事件攒批 500ms 才到达插件，Esc 后切英文最坏慢半秒。
 
-构建插件后，选择 OpenIDEA › Settings › Plugins › Install Plugin from Disk… 安装 `openidea-ext/dist/` 下生成的插件包，或在开发时运行 `openidea-plugin link` 并 Reload。安装时确认四项权限：`events` / `events.input`（订阅 vim 模式变化）、`editor.read`（读光标前后文本）、`net:127.0.0.1`（**仅**访问本机 `http://127.0.0.1:41110` 的 switchd 决策服务，不访问外网）。前提：daemon 在运行，OpenIDEA 的 vim 模式已开启（Tools › Vim）。daemon 随本仓库 GitHub Release 附件分发（`SwitchIM.app` / `switchim.exe`），也可从源码构建。开发与构建细节见 `openidea-ext/README.md`。
+0.1.1 起插件依赖 `signals` 派生字段，需先更新 switchd（本仓库同步版本）再安装插件；旧版 daemon 会忽略未知字段导致部分策略退化。
+
+构建插件后，选择 OpenIDEA › Settings › Plugins › Install Plugin from Disk… 安装 `openidea-ext/dist/` 下生成的插件包，或在开发时运行 `openidea-plugin link` 并 Reload。安装时确认四项权限：`events` / `events.input`（订阅 vim 模式变化）、`editor.read`（在 WASM 组件内读编辑器文本计算派生特征，**原始文本不发送**）、`net:127.0.0.1`（**仅**访问本机 `http://127.0.0.1:41110` 的 switchd 决策服务，不访问外网）。前提：daemon 在运行，OpenIDEA 的 vim 模式已开启（Tools › Vim）。daemon 随本仓库 GitHub Release 附件分发（`SwitchIM.app` / `switchim.exe`），也可从源码构建。开发与构建细节见 `openidea-ext/README.md`。
 
 ## HTTP API（仅 127.0.0.1）
 
@@ -220,7 +222,15 @@ OpenIDEA（内置 vim 模式的开源 IDE）没有 VSCodeVim 那样的钩子可�
 | `POST /v1/decide` | `{"event":"enter-insert"\|"leave-insert","features":{...}}`，决策并切换；`"switch":false` 只决策不切；目标与当前一致时零开销跳过 |
 | `POST /v1/override` | `{"target":"zh"\|"en"\|"auto"}`，手动覆盖 |
 
-features 字段：`fileType`（languageId）、`inComment`、`commentHasCJK`、`lineText`（当前行光标前缀，推荐）、`beforeCursorText`（光标前文本，可跨行回看，推荐）、`lineCJKRatio`（不发文本时的客户端兜底值）。
+features 字段：
+
+- 通用字段（所有客户端）：`fileType`（languageId）、`inComment`、`commentHasCJK`、`lineCJKRatio`（当前行光标前缀的 CJK 密度）。
+- 旧版文本字段（VSCode / nvim 客户端发送，daemon 保留兼容）：`lineText`（当前行光标前缀）、`fullLineText`（整行）、`afterCursorText`（光标后窗口）、`beforeCursorText`（光标前文本，可跨行回看）。
+- 派生信号（OpenIDEA 插件发送，只含布尔值/比例、不含原始文本；`signals` 存在时优先于旧版文本字段）：
+  - `signals.charBeforeCJK` / `signals.charBeforeAlnum`：光标前最后一个非空白字符（跨行回看、空行截断）是 CJK / 英文数字下划线；
+  - `signals.linePrefixHasCJK` / `signals.linePrefixHasAlnum`：当前行光标前缀是否含 CJK / 代码字母；
+  - `signals.lineEmpty` / `signals.lineHasCJK`：整行是否为空（长度 0） / 整行是否含 CJK；
+  - `signals.afterCursorHasText` / `signals.afterCursorCJKRatio` / `signals.fullLineCJKRatio`：光标后窗口是否有内容及其 CJK 密度、整行 CJK 密度（line-context 兜底用）。
 
 curl 自测示例：
 

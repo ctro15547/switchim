@@ -196,6 +196,26 @@ func TestOverrideWinsOverStrategies(t *testing.T) {
 	}
 }
 
+func TestDecideAcceptsDerivedSignals(t *testing.T) {
+	_, backend, ts := newTestServer(t)
+	backend.current = imEN
+	code, body := post(t, ts.URL+"/v1/decide", `{"event":"enter-insert","features":{"fileType":"go","inComment":true,"commentHasCJK":true,"signals":{"lineEmpty":false,"lineHasCJK":true}}}`)
+	if code != 200 {
+		t.Fatalf("decide signals: http %d %s", code, body)
+	}
+	var d struct {
+		Target string `json:"target"`
+		Reason string `json:"reason"`
+	}
+	json.Unmarshal([]byte(body), &d)
+	if d.Target != decision.TargetZH || d.Reason != "comment-cjk" {
+		t.Fatalf("signals decide: target=%s reason=%s", d.Target, d.Reason)
+	}
+	if backend.current != imZH {
+		t.Fatalf("current=%s, want zh", backend.current)
+	}
+}
+
 // The foreground watcher switches with source "blur", which must never
 // move the vim phase — the phase belongs to VSCodeVim's own hook chain.
 func TestSwitchLogicalBlurKeepsPhaseAndSkips(t *testing.T) {

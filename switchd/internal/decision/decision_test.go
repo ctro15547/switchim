@@ -307,6 +307,165 @@ func TestCommentCJKCanBeDisabled(t *testing.T) {
 	}
 }
 
+func TestSignalsCharBeforeCursor(t *testing.T) {
+	e := engine()
+	got := e.Decide(EventEnterInsert, Features{
+		FileType: "go",
+		Signals: &Signals{
+			CharBeforeCJK: true,
+			LineHasCJK:    true,
+		},
+	})
+	if got.Target != TargetZH || got.Reason != "char-before-cursor" {
+		t.Fatalf("derived char-before-cursor: got %+v", got)
+	}
+	// Latin/digit/underscore before the cursor wins even for zh-default types.
+	got = e.Decide(EventEnterInsert, Features{
+		FileType: "markdown",
+		Signals: &Signals{
+			CharBeforeAlnum: true,
+		},
+	})
+	if got.Target != TargetEN || got.Reason != "char-before-latin" {
+		t.Fatalf("derived char-before-latin: got %+v", got)
+	}
+}
+
+func TestSignalsCommentCJK(t *testing.T) {
+	e := engine()
+	got := e.Decide(EventEnterInsert, Features{
+		FileType:      "python",
+		InComment:     true,
+		CommentHasCJK: true,
+		Signals:       &Signals{},
+	})
+	if got.Target != TargetZH || got.Reason != "comment-cjk" {
+		t.Fatalf("derived comment-cjk: got %+v", got)
+	}
+}
+
+func TestSignalsTakePrecedenceOverRawText(t *testing.T) {
+	// A client sending Signals has no raw text on the wire; even if a mixed
+	// request carries both, the derived flags decide.
+	e := engine()
+	got := e.Decide(EventEnterInsert, Features{
+		FileType:         "go",
+		BeforeCursorText: "中文",
+		LineText:         "中文",
+		FullLineText:     "中文",
+		Signals: &Signals{
+			LinePrefixHasCJK: true,
+			LineHasCJK:       true,
+		},
+	})
+	if got.Target != TargetEN || got.Reason != "default" {
+		t.Fatalf("signals precedence: got %+v", got)
+	}
+}
+
+func TestSignalsLineCJKDensity(t *testing.T) {
+	e := engine()
+	got := e.Decide(EventEnterInsert, Features{
+		LineCJKRatio: 0.9,
+		Signals: &Signals{
+			LinePrefixHasCJK: true,
+			LineHasCJK:       true,
+		},
+	})
+	if got.Target != TargetZH || got.Reason != "line-cjk" {
+		t.Fatalf("derived line-cjk: got %+v", got)
+	}
+	// Below threshold but the line has a Chinese trace: falls to file type.
+	got = e.Decide(EventEnterInsert, Features{
+		FileType:     "markdown",
+		LineCJKRatio: 0.1,
+		Signals: &Signals{
+			LinePrefixHasCJK: true,
+			LineHasCJK:       true,
+		},
+	})
+	if got.Target != TargetZH || got.Reason != "file-type:markdown" {
+		t.Fatalf("derived mixed line: got %+v", got)
+	}
+}
+
+func TestSignalsLineContextUsesAheadWindow(t *testing.T) {
+	e := engine()
+	// Cursor at line start: English after-cursor window, Chinese far away on
+	// the full line — the window wins, so the fallback does not fire.
+	got := e.Decide(EventEnterInsert, Features{
+		FileType: "go",
+		Signals: &Signals{
+			LineHasCJK:          true,
+			AfterCursorHasText:  true,
+			AfterCursorCJKRatio: 0,
+			FullLineCJKRatio:    0.9,
+		},
+	})
+	if got.Target != TargetEN || got.Reason != "default" {
+		t.Fatalf("derived window english: got %+v", got)
+	}
+	// Chinese inside the after-cursor window triggers line-cjk-context.
+	got = e.Decide(EventEnterInsert, Features{
+		FileType: "go",
+		Signals: &Signals{
+			LineHasCJK:          true,
+			AfterCursorHasText:  true,
+			AfterCursorCJKRatio: 0.9,
+		},
+	})
+	if got.Target != TargetZH || got.Reason != "line-cjk-context" {
+		t.Fatalf("derived window chinese: got %+v", got)
+	}
+	// Empty after-cursor window (cursor at line end) falls back to whole line.
+	got = e.Decide(EventEnterInsert, Features{
+		FileType: "go",
+		Signals: &Signals{
+			LineHasCJK:       true,
+			FullLineCJKRatio: 0.9,
+		},
+	})
+	if got.Target != TargetZH || got.Reason != "line-cjk-context" {
+		t.Fatalf("derived full-line fallback: got %+v", got)
+	}
+}
+
+func TestSignalsPrefixAlnumDisablesContextFallback(t *testing.T) {
+	e := engine()
+	got := e.Decide(EventEnterInsert, Features{
+		FileType: "go",
+		Signals: &Signals{
+			LinePrefixHasAlnum:  true,
+			LineHasCJK:          true,
+			AfterCursorHasText:  true,
+			AfterCursorCJKRatio: 0.9,
+		},
+	})
+	if got.Target != TargetEN {
+		t.Fatalf("derived code prefix: got %+v, want en", got)
+	}
+}
+
+func TestSignalsLineNoCJKAndEmptyLine(t *testing.T) {
+	e := engine()
+	// Non-empty line without any CJK: protected from the markdown->zh rule.
+	got := e.Decide(EventEnterInsert, Features{
+		FileType: "markdown",
+		Signals:  &Signals{LineEmpty: false, LineHasCJK: false},
+	})
+	if got.Target != TargetEN || got.Reason != "line-no-cjk" {
+		t.Fatalf("derived line-no-cjk: got %+v", got)
+	}
+	// Truly empty line carries no signal and falls to the file-type rule.
+	got = e.Decide(EventEnterInsert, Features{
+		FileType: "markdown",
+		Signals:  &Signals{LineEmpty: true},
+	})
+	if got.Target != TargetZH || got.Reason != "file-type:markdown" {
+		t.Fatalf("derived empty line: got %+v", got)
+	}
+}
+
 func TestCJKRatio(t *testing.T) {
 	if r := CJKRatio("中文注释"); r != 1 {
 		t.Fatalf("CJKRatio(pure cjk) = %v, want 1", r)

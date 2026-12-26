@@ -61,9 +61,44 @@ type Features struct {
 	// possibly spanning preceding lines (blank lines truncate). The
 	// char-before-cursor strategy reads the last non-space rune from it.
 	BeforeCursorText string `json:"beforeCursorText,omitempty"`
-	// LineCJKRatio is the client-computed fallback density, used only when
-	// LineText is empty.
+	// LineCJKRatio is the client-computed CJK density of the current line
+	// prefix. Legacy text clients only use it when LineText is empty; clients
+	// sending Signals use it directly as the prefix density.
 	LineCJKRatio float64 `json:"lineCJKRatio,omitempty"`
+	// Signals carries client-derived booleans/ratios for clients that do not
+	// send raw editor text to the daemon. When present it takes precedence
+	// over the raw text fields above, so privacy-sensitive clients (OpenIDEA)
+	// never put editor content on the loopback HTTP wire while the legacy
+	// VSCode/nvim clients keep working through the text path.
+	Signals *Signals `json:"signals,omitempty"`
+}
+
+// Signals is the derived-only feature set sent by clients that keep editor
+// text inside the plugin. Every field is a boolean or ratio; no raw text.
+type Signals struct {
+	// CharBeforeCJK: the last non-whitespace character before the cursor
+	// (cross-line look-behind with blank-line truncation) is CJK.
+	CharBeforeCJK bool `json:"charBeforeCJK"`
+	// CharBeforeAlnum: the last non-whitespace character before the cursor is
+	// a latin letter, digit or underscore.
+	CharBeforeAlnum bool `json:"charBeforeAlnum"`
+	// LinePrefixHasCJK: the current line before the cursor contains CJK.
+	LinePrefixHasCJK bool `json:"linePrefixHasCJK"`
+	// LinePrefixHasAlnum: the current line before the cursor contains a latin
+	// letter, digit or underscore.
+	LinePrefixHasAlnum bool `json:"linePrefixHasAlnum"`
+	// LineEmpty: the whole current line is empty (length zero, not trimmed).
+	LineEmpty bool `json:"lineEmpty"`
+	// LineHasCJK: the whole current line contains CJK.
+	LineHasCJK bool `json:"lineHasCJK"`
+	// AfterCursorHasText: the bounded after-cursor window is non-empty. When
+	// false the line-context fallback uses FullLineCJKRatio, matching the
+	// legacy AfterCursorText -> FullLineText fallback.
+	AfterCursorHasText bool `json:"afterCursorHasText"`
+	// AfterCursorCJKRatio: CJK density of the bounded after-cursor window.
+	AfterCursorCJKRatio float64 `json:"afterCursorCJKRatio"`
+	// FullLineCJKRatio: CJK density of the whole current line.
+	FullLineCJKRatio float64 `json:"fullLineCJKRatio"`
 }
 
 // Result is the chosen target plus a human-readable reason for debugging.
@@ -95,7 +130,14 @@ func (e *Engine) Decide(event string, f Features) Result {
 	if event == EventLeaveInsert {
 		return Result{Target: TargetEN, Reason: "leave-insert"}
 	}
-	if e.charBeforeCursor && endsWithCJK(f.BeforeCursorText) {
+	s := f.Signals
+	charBeforeCJK := endsWithCJK(f.BeforeCursorText)
+	charBeforeAlnum := endsWithAlnum(f.BeforeCursorText)
+	if s != nil {
+		charBeforeCJK = s.CharBeforeCJK
+		charBeforeAlnum = s.CharBeforeAlnum
+	}
+	if e.charBeforeCursor && charBeforeCJK {
 		return Result{Target: TargetZH, Reason: "char-before-cursor"}
 	}
 	if e.commentCJK && f.InComment && f.CommentHasCJK {
@@ -104,12 +146,12 @@ func (e *Engine) Decide(event string, f Features) Result {
 	// Symmetric to the CJK char signal: continuing after a latin/digit
 	// character means code or English prose, even inside zh-default file
 	// types like markdown.
-	if e.charBeforeCursor && endsWithAlnum(f.BeforeCursorText) {
+	if e.charBeforeCursor && charBeforeAlnum {
 		return Result{Target: TargetEN, Reason: "char-before-latin"}
 	}
 	if e.lineCJKThreshold > 0 {
 		ratio := f.LineCJKRatio
-		if f.LineText != "" {
+		if s == nil && f.LineText != "" {
 			ratio = CJKRatio(f.LineText)
 		}
 		if ratio >= e.lineCJKThreshold {
@@ -122,7 +164,17 @@ func (e *Engine) Decide(event string, f Features) Result {
 		// very long line's distant content cannot skew the result. A prefix
 		// with code content disables the fallback so
 		// "const x = 1; // 中文" still stays English.
-		if !containsCJK(f.LineText) && !containsAlnum(f.LineText) {
+		if s != nil {
+			if !s.LinePrefixHasCJK && !s.LinePrefixHasAlnum {
+				contextRatio := s.FullLineCJKRatio
+				if s.AfterCursorHasText {
+					contextRatio = s.AfterCursorCJKRatio
+				}
+				if contextRatio >= e.lineCJKThreshold {
+					return Result{Target: TargetZH, Reason: "line-cjk-context"}
+				}
+			}
+		} else if !containsCJK(f.LineText) && !containsAlnum(f.LineText) {
 			context := f.AfterCursorText
 			if context == "" {
 				context = f.FullLineText
@@ -136,12 +188,18 @@ func (e *Engine) Decide(event string, f Features) Result {
 	// content even in zh-default file types (markdown English paragraphs,
 	// fenced code, links). Only lines with some Chinese trace fall through
 	// to the file-type rule.
-	line := f.LineText
-	if f.FullLineText != "" {
-		line = f.FullLineText
-	}
-	if line != "" && !containsCJK(line) {
-		return Result{Target: TargetEN, Reason: "line-no-cjk"}
+	if s != nil {
+		if !s.LineEmpty && !s.LineHasCJK {
+			return Result{Target: TargetEN, Reason: "line-no-cjk"}
+		}
+	} else {
+		line := f.LineText
+		if f.FullLineText != "" {
+			line = f.FullLineText
+		}
+		if line != "" && !containsCJK(line) {
+			return Result{Target: TargetEN, Reason: "line-no-cjk"}
+		}
 	}
 	if target, ok := e.fileTypes[strings.ToLower(f.FileType)]; ok {
 		return Result{Target: target, Reason: "file-type:" + strings.ToLower(f.FileType)}
