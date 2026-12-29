@@ -25,7 +25,7 @@ import (
 	"switchd/internal/imcli"
 )
 
-const appVersion = "0.2.3"
+const appVersion = "0.2.4"
 
 var (
 	d        *daemon.Daemon
@@ -33,7 +33,7 @@ var (
 	mStatus  *systray.MenuItem
 	mIM      *systray.MenuItem
 	mIMPick  *systray.MenuItem
-	mIMItems []*systray.MenuItem
+	mIMItems []imItem
 	mToggle  *systray.MenuItem
 	mAuto    *systray.MenuItem
 	logFile  *os.File
@@ -52,11 +52,18 @@ const (
 )
 
 // imChoice is one entry of the 中文输入法 picker: the input-source ID bound
-// to the "zh" target and its menu title. The concrete list lives in
-// chineseims_*.go.
+// to the "zh" target and its menu title. The concrete list is discovered
+// from the platform's enabled input sources (filtered in chineseims_*.go).
 type imChoice struct {
 	ID   string
 	Name string
+}
+
+// imItem pairs a submenu row with the choice it represents so the check
+// marks can follow the active binding when the submenu is rebuilt.
+type imItem struct {
+	choice imChoice
+	item   *systray.MenuItem
 }
 
 func main() {
@@ -188,15 +195,7 @@ func onReady() {
 	mIM = systray.AddMenuItem("", "")
 	mIM.Disable()
 	mIMPick = systray.AddMenuItem("中文输入法", "选择切中文时使用的输入法")
-	for _, choice := range chineseIMs {
-		item := mIMPick.AddSubMenuItemCheckbox(choice.Name, "切中文时使用 "+choice.Name, choice.ID == d.IMBinding("zh"))
-		mIMItems = append(mIMItems, item)
-		go func(c imChoice, it *systray.MenuItem) {
-			for range it.ClickedCh {
-				pickChineseIM(c)
-			}
-		}(choice, item)
-	}
+	populateChineseIMs()
 	systray.AddSeparator()
 	mToggle = systray.AddMenuItem("", "")
 	mAuto = systray.AddMenuItemCheckbox("开机自启", "登录时自动启动 SwitchIM", AutostartEnabled())
@@ -262,6 +261,49 @@ func toggleAutostart() {
 	}
 }
 
+// populateChineseIMs (re)builds the 中文输入法 submenu from the input methods
+// currently enabled on this machine, so any installed Chinese IME shows up
+// without a rebuild.
+func populateChineseIMs() {
+	menuMu.Lock()
+	defer menuMu.Unlock()
+	populateChineseIMsLocked()
+}
+
+func populateChineseIMsLocked() {
+	for _, it := range mIMItems {
+		it.item.Remove()
+	}
+	mIMItems = nil
+	zh := d.IMBinding("zh")
+	for _, choice := range availableChineseIMs() {
+		item := mIMPick.AddSubMenuItemCheckbox(choice.Name, "切中文时使用 "+choice.Name, choice.ID == zh)
+		mIMItems = append(mIMItems, imItem{choice: choice, item: item})
+		go func(c imChoice, it *systray.MenuItem) {
+			for range it.ClickedCh {
+				pickChineseIM(c)
+			}
+		}(choice, item)
+	}
+}
+
+// availableChineseIMs discovers the enabled Chinese input methods, falling
+// back to the platform defaults when the backend cannot be read.
+func availableChineseIMs() []imChoice {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	sources, err := d.ListSources(ctx)
+	if err != nil {
+		log.Printf("list input sources: %v", err)
+		return defaultChineseIMs
+	}
+	choices := chineseIMsFromSources(sources)
+	if len(choices) == 0 {
+		return defaultChineseIMs
+	}
+	return choices
+}
+
 // pickChineseIM rebinds "zh" to the picked source and persists config.json.
 // When the service is running and the system is sitting on the just-unbound
 // source, it follows the switch immediately so the change is felt at once;
@@ -277,11 +319,11 @@ func pickChineseIM(choice imChoice) {
 		log.Printf("rebind zh -> %s: %v", choice.ID, err)
 		return
 	}
-	for i, item := range mIMItems {
-		if chineseIMs[i].ID == choice.ID {
-			item.Check()
+	for _, it := range mIMItems {
+		if it.choice.ID == choice.ID {
+			it.item.Check()
 		} else {
-			item.Uncheck()
+			it.item.Uncheck()
 		}
 	}
 	if d.Running() {

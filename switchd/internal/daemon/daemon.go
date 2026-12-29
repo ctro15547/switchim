@@ -95,6 +95,13 @@ func (d *Daemon) Port() int { return d.port }
 // ("en", "zh"); "" when unbound.
 func (d *Daemon) IMBinding(logical string) string { return d.srv.IMBinding(logical) }
 
+// ListSources returns the platform input sources currently enabled on this
+// machine. It talks to the backend directly, so it works even when another
+// process owns the HTTP port (the tray app attaches to a running CLI).
+func (d *Daemon) ListSources(ctx context.Context) ([]ime.Source, error) {
+	return d.backend.ListEnabled(ctx)
+}
+
 // SetIMBinding rebinds a logical target to a platform input-source ID: the
 // running server picks it up in place and the change is persisted to the
 // config file, so it survives restarts. The next switch to that logical

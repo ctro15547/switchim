@@ -37,7 +37,7 @@ cd switchd && ./build_app.sh
 
 - `● 服务运行中 127.0.0.1:41110` / `○ 服务已停止`
 - `输入法: 英文/中文`（2 秒刷新）
-- `中文输入法 ▸`（子菜单勾选切中文时使用的输入法，当前提供**搜狗输入法**；点击即改写 `~/.switchd/config.json` 的 `im.zh` 并即时生效——若系统当前正用着旧的中文输入法，会跟着切到新选的。以后新增输入法只需在 `cmd/switchim/main.go` 的 `chineseIMs` 列表加一行）
+- `中文输入法 ▸`（子菜单自动列出系统已启用的中文输入法——macOS 从 TIS 输入源筛选中文输入法模式，过滤 ABC / 表情与符号等键盘布局与系统项；勾选即切中文时使用的输入法，点击即改写 `~/.switchd/config.json` 的 `im.zh` 并即时生效——若系统当前正用着旧的中文输入法，会跟着切到新选的。新装或启用输入法后重启 SwitchIM 即可刷新列表）
 - `停止服务 / 启动服务`
 - `开机自启`（写入 `~/Library/LaunchAgents/com.switchim.app.plist`，登录时拉起；仅写文件不立即加载，不会出现第二个图标）
 - `退出`
@@ -217,7 +217,7 @@ OpenIDEA（内置 vim 模式的开源 IDE）没有 VSCodeVim 那样的钩子可�
 | `GET /v1/health` | 存活检查，返回版本和后端名 |
 | `GET /v1/current` | 当前输入源 `{"id","logical"}` |
 | `GET /v1/phase` | vim 阶段 `{"phase":"insert"\|"normal","seq":N}`（seq 单调递增，客户端据此感知变化） |
-| `GET /v1/sources` | 已启用的输入源列表（配置校验用） |
+| `GET /v1/sources` | 已启用的输入源列表（配置校验与托盘菜单用；macOS 条目额外带 `type` / `languages` 元数据） |
 | `POST /v1/switch` | `{"logical":"zh"}` 或 `{"id":"..."}`，直接切换；`"source":"vim"` 时同步更新阶段 |
 | `POST /v1/decide` | `{"event":"enter-insert"\|"leave-insert","features":{...}}`，决策并切换；`"switch":false` 只决策不切；目标与当前一致时零开销跳过 |
 | `POST /v1/override` | `{"target":"zh"\|"en"\|"auto"}`，手动覆盖 |

@@ -11,9 +11,13 @@ import (
 var ErrSourceNotFound = errors.New("ime: input source not found")
 
 // Source is one selectable input source (keyboard layout or input mode).
+// Type and Languages are platform metadata; both may be empty on platforms
+// that do not report them (Windows).
 type Source struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
+	ID        string   `json:"id"`
+	Name      string   `json:"name,omitempty"`
+	Type      string   `json:"type,omitempty"`
+	Languages []string `json:"languages,omitempty"`
 }
 
 // Backend is the platform-specific switcher interface. Future backends

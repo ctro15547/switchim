@@ -6,6 +6,20 @@ function toJS(x) {
   return null;
 }
 
+function stringList(x) {
+  if (x === undefined || x === null) return [];
+  try {
+    var o = ObjC.castRefToObject(x);
+    var n = Number(o.count);
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      var e = o.objectAtIndex(i);
+      if (e && typeof e.js === 'string') out.push(e.js);
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
 function run() {
   var list = ObjC.castRefToObject($.TISCreateInputSourceList($(), false));
   var n = Number(list.count);
@@ -14,7 +28,9 @@ function run() {
     var s = list.objectAtIndex(i);
     var id = toJS($.TISGetInputSourceProperty(s, $.kTISPropertyInputSourceID));
     var name = toJS($.TISGetInputSourceProperty(s, $.kTISPropertyLocalizedName));
-    out.push((id || '?') + '\t' + (name || '?'));
+    var type = toJS($.TISGetInputSourceProperty(s, $.kTISPropertyInputSourceType));
+    var langs = stringList($.TISGetInputSourceProperty(s, $.kTISPropertyInputSourceLanguages));
+    out.push([id || '?', name || '?', type || '', langs.join(',')].join('\t'));
   }
   return out.join('\n');
 }

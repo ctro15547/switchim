@@ -5,6 +5,8 @@ package main
 import (
 	"encoding/binary"
 	"image/color"
+
+	"switchd/internal/ime"
 )
 
 // iconColor: Windows tray icons are drawn as-is with no automatic tinting,
@@ -40,12 +42,16 @@ func icoFromPNGs(sizes ...int) []byte {
 	return append(append(header, dir...), blob...)
 }
 
-// chineseIMs lists the Chinese input methods the picker offers. IDs are
-// 8-hex-digit HKL strings (see internal/ime/windows.go): 08040804 is the
-// Chinese (Simplified) language = Microsoft Pinyin by default; Sogou is
-// E0200804 once installed. Supporting a new input method is a one-line
-// addition here (source ID discoverable via GET /v1/sources) plus a rebuild.
-var chineseIMs = []imChoice{
+// defaultChineseIMs lists the Chinese input methods the picker falls back
+// to when source discovery is unavailable. IDs are 8-hex-digit HKL strings
+// (see internal/ime/windows.go): 08040804 is the Chinese (Simplified)
+// language = Microsoft Pinyin by default; Sogou is E0200804 once installed.
+var defaultChineseIMs = []imChoice{
 	{"08040804", "微软拼音"},
 	{"E0200804", "搜狗输入法"},
 }
+
+// chineseIMsFromSources is not implemented for Windows yet: the picker
+// keeps using defaultChineseIMs until HKL-based discovery (filtering loaded
+// layouts by language) lands.
+func chineseIMsFromSources(_ []ime.Source) []imChoice { return nil }

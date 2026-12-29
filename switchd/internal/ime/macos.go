@@ -80,18 +80,30 @@ func (b *MacBackend) ListEnabled(ctx context.Context) ([]Source, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseEnabledSources(out), nil
+}
+
+// parseEnabledSources decodes list_enabled.jxa output: one source per line,
+// id<TAB>name<TAB>type<TAB>comma-separated languages.
+func parseEnabledSources(out string) []Source {
 	var sources []Source
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 2)
+		parts := strings.SplitN(line, "\t", 4)
 		s := Source{ID: parts[0]}
-		if len(parts) == 2 {
+		if len(parts) > 1 {
 			s.Name = parts[1]
+		}
+		if len(parts) > 2 {
+			s.Type = parts[2]
+		}
+		if len(parts) > 3 && parts[3] != "" {
+			s.Languages = strings.Split(parts[3], ",")
 		}
 		sources = append(sources, s)
 	}
-	return sources, nil
+	return sources
 }
