@@ -11,6 +11,13 @@
 代码行保持英文。决策由本机 [switchd](../switchd/) 完成（`127.0.0.1:41110/v1/decide`），
 与 VSCode 扩展共用同一决策大脑和策略链。
 
+## 快速使用
+
+1. 到 [https://github.com/ctro15547/switchim](https://github.com/ctro15547/switchim) 的 **Releases** 下载对应平台的客户端（macOS：`SwitchIM.app.zip`；Windows：`switchim-windows-v*.zip`），解压并运行，确认托盘出现圆环图标且服务运行中。
+2. 在 OpenIDEA 中打开 Settings › Plugins，安装 `SwitchIM Vim IME` 并同意四项权限。
+3. 打开项目，启用 Vim 模式（Tools › Vim）。
+4. 开始编辑：离开插入模式自动切英文，进入插入模式根据光标处文字自动切中文或英文。
+
 ## 与 VSCode 方案的差异
 
 | | VSCode 扩展 | OpenIDEA 插件 |

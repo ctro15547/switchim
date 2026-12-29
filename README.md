@@ -42,7 +42,7 @@ cd switchd && ./build_app.sh
 - `开机自启`（写入 `~/Library/LaunchAgents/com.switchim.app.plist`，登录时拉起；仅写文件不立即加载，不会出现第二个图标）
 - `退出`
 
-单实例保护：重复双击或 launchd 重复拉起时，后来者通过 flock 锁自动退出，永远只有一个图标。日志在 `~/.switchd/switchim.log`。
+单实例保护：重复双击或 launchd 重复拉起时，后来者通过 flock 锁自动退出，永远只有一个图标。日志在 `~/.switchd/switchim-YYYY-MM-DD.log`（按天切分，保留 7 天）。
 
 App 内置同一 daemon 核心（`internal/daemon` 包），与 CLI 版 `./bin/switchd` 完全等价，可互换使用。
 
@@ -65,7 +65,7 @@ cd switchd && build_win.bat
 
 产物 `dist\switchim.exe`（托盘 App）：放到固定位置（如 `D:\Tools\`），**双击即用**——任务栏托盘出现圆环图标，后台服务自动启动，VSCode 扩展自动发现（`%USERPROFILE%\.switchd\endpoint.json`），vim 钩子自动复制到 `%USERPROFILE%\.switchd\bin\vim-im.exe`（每次启动刷新，settings.json 无需改动）。`dist\switchd.exe` 是不带托盘的 CLI 版，二者等价可互换。可在 Windows 上运行 `build_win.bat` 从源码构建。
 
-托盘图标功能与 macOS 菜单栏一致（服务状态 / 当前输入法 / 中文输入法子菜单 / 停止-启动 / 开机自启 / 退出）。开机自启写入注册表 `HKCU\...\CurrentVersion\Run`；单实例用独占打开的锁文件保护，重复双击自动退出。日志在 `%USERPROFILE%\.switchd\switchim.log`。
+托盘图标功能与 macOS 菜单栏一致（服务状态 / 当前输入法 / 中文输入法子菜单 / 停止-启动 / 开机自启 / 退出）。中文输入法子菜单自动列出系统已启用的中文输入法——遍历当前加载的 HKL 列表并按语言过滤掉英文布局；勾选即切中文时使用的输入法，点击即改写 `~/.switchd/config.json` 的 `im.zh` 并即时生效（新装或启用输入法后重启 SwitchIM 刷新列表）。开机自启写入注册表 `HKCU\...\CurrentVersion\Run`；单实例用独占打开的锁文件保护，重复双击自动退出。日志在 `%USERPROFILE%\.switchd\switchim-YYYY-MM-DD.log`（按天切分，保留 7 天）。
 
 ### 配置 VSCodeVim（Windows，一次性）
 
@@ -201,14 +201,21 @@ OpenIDEA 的插件 API（v0.1.40）拿不到编辑器失焦和窗口失焦事件
 
 OpenIDEA（内置 vim 模式的开源 IDE）没有 VSCodeVim 那样的钩子可借，但官方插件 API（1.4+）把模式变化直接递给插件：`input-mode-changed` 事件自带 `{path, mode, sub}`，进插入时 `document()` + `selections()` 直接读光标上下文——**不需要握手、不需要轮询**，链路比 VSCode 短得多。
 
+### 使用步骤
+
+1. 到 [GitHub Releases](https://github.com/ctro15547/switchim/releases) 下载对应平台的客户端（macOS：`SwitchIM.app.zip`；Windows：`switchim-windows-v*.zip`），解压并运行，确认托盘出现圆环图标且服务运行中；
+2. 在 OpenIDEA 中打开 Settings › Plugins，安装 `SwitchIM Vim IME`（从 Release 附件 `.oiplugin` 或插件市场），并同意四项权限；
+3. 打开项目并启用 Vim 模式（Tools › Vim）；
+4. 开始编辑：离开插入模式自动切英文，进入插入模式根据光标处文字自动切中文或英文。
+
 - 进入插入：在 WASM 组件内按 vscode-ext 同款启发式提取**派生特征**（注释前缀 / CJK 密度 / 跨行回看，默认参数一致），只发送布尔值与比例（`lineCJKRatio` + `signals`），**原始编辑器文本不通过回环 HTTP 发送**，POST `/v1/decide` 二次决策；
 - 离开插入：POST `leave-insert`，daemon 无条件切英文；
 - 失焦/回归：插件 API 拿不到失焦事件，由 daemon 前台监视兜底（OpenIDEA 在默认监视列表，见上一节）；
 - 已知延迟：前端事件攒批 500ms 才到达插件，Esc 后切英文最坏慢半秒。
 
-0.1.1 起插件依赖 `signals` 派生字段，需先更新 switchd（本仓库同步版本）再安装插件；旧版 daemon 会忽略未知字段导致部分策略退化。
+0.1.1 起插件依赖 `signals` 派生字段，需先更新 switchd（本仓库同步版本）再安装插件；旧版 daemon 会忽略未知字段导致部分策略退化。0.1.2 更新插件说明，直接提供客户端下载地址与使用步骤。
 
-构建插件后，选择 OpenIDEA › Settings › Plugins › Install Plugin from Disk… 安装 `openidea-ext/dist/` 下生成的插件包，或在开发时运行 `openidea-plugin link` 并 Reload。安装时确认四项权限：`events` / `events.input`（订阅 vim 模式变化）、`editor.read`（在 WASM 组件内读编辑器文本计算派生特征，**原始文本不发送**）、`net:127.0.0.1`（**仅**访问本机 `http://127.0.0.1:41110` 的 switchd 决策服务，不访问外网）。前提：daemon 在运行，OpenIDEA 的 vim 模式已开启（Tools › Vim）。daemon 随本仓库 GitHub Release 附件分发（`SwitchIM.app` / `switchim.exe`），也可从源码构建。开发与构建细节见 `openidea-ext/README.md`。
+从 [Releases](https://github.com/ctro15547/switchim/releases) 下载 `switchim.vim-ime-*.oiplugin` 后，选择 OpenIDEA › Settings › Plugins › Install Plugin from Disk… 安装；或在 Settings › Plugins › Available 中搜索 `SwitchIM Vim IME` 安装。也可自行构建插件（`openidea-ext/dist/` 下生成插件包，或在开发时运行 `openidea-plugin link` 并 Reload）。安装时确认四项权限：`events` / `events.input`（订阅 vim 模式变化）、`editor.read`（在 WASM 组件内读编辑器文本计算派生特征，**原始文本不发送**）、`net:127.0.0.1`（**仅**访问本机 `http://127.0.0.1:41110` 的 switchd 决策服务，不访问外网）。前提：daemon 在运行，OpenIDEA 的 vim 模式已开启（Tools › Vim）。daemon 随本仓库 GitHub Release 附件分发（`SwitchIM.app.zip` / `switchim-windows-v*.zip`），也可从源码构建。开发与构建细节见 `openidea-ext/README.md`。
 
 ## HTTP API（仅 127.0.0.1）
 

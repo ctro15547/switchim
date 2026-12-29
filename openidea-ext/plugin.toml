@@ -1,11 +1,11 @@
 id = "switchim.vim-ime"
 name = "SwitchIM Vim IME"
-version = "0.1.1"
-description = "Vim 模式输入法自动切换：离开插入模式切英文，进入插入模式按光标处文字智能决策（注释检测 / CJK 密度），决策由本机 switchd (127.0.0.1:41110) 完成，与 VSCode 扩展共用同一决策大脑。"
+version = "0.1.2"
+description = "Vim 模式输入法自动切换：离开插入模式切英文，进入插入模式按光标处文字智能决策（注释检测 / CJK 密度）。使用前需先到 https://github.com/ctro15547/switchim 下载并运行本机客户端 switchim（macOS/Windows），再安装本插件并在 OpenIDEA 开启 Vim 模式（Tools › Vim）；决策由本机 switchd（127.0.0.1:41110）完成，仅发送派生信号、不发送原始文本。"
 authors = ["ctro15547"]
 homepage = "https://github.com/ctro15547/switchim"
 license = "MIT"
-change-notes = "0.1.1 — 只发送派生布尔/比例信号，原始编辑器文本不再通过回环 HTTP 发送；需配套 switchd 版本。"
+change-notes = "0.1.2 — 更新插件说明：补充使用前需从 https://github.com/ctro15547/switchim 下载并运行本机客户端 switchim（macOS/Windows）及简单使用步骤；功能与 0.1.1 一致。"
 categories = ["tools"]
 engines.openidea = "^1.4"
 # Built by `openidea-plugin build`. The code is loaded on the first
