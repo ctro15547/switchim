@@ -5,6 +5,8 @@ package main
 import (
 	"encoding/binary"
 	"image/color"
+	"strconv"
+	"strings"
 
 	"switchd/internal/ime"
 )
@@ -51,7 +53,28 @@ var defaultChineseIMs = []imChoice{
 	{"E0200804", "搜狗输入法"},
 }
 
-// chineseIMsFromSources is not implemented for Windows yet: the picker
-// keeps using defaultChineseIMs until HKL-based discovery (filtering loaded
-// layouts by language) lands.
-func chineseIMsFromSources(_ []ime.Source) []imChoice { return nil }
+// chineseIMsFromSources picks the selectable Chinese input methods out of
+// the loaded keyboard layouts (HKLs). The low 16 bits of an HKL are its
+// LANGID, whose primary language (low 10 bits) is 0x04 for Chinese; English
+// and other layouts are filtered out. Entries without a valid HKL are
+// skipped.
+func chineseIMsFromSources(sources []ime.Source) []imChoice {
+	const langChinese = 0x04
+	var out []imChoice
+	for _, s := range sources {
+		hkl, err := strconv.ParseUint(strings.TrimSpace(s.ID), 16, 32)
+		if err != nil {
+			continue
+		}
+		langID := uint32(hkl) & 0xFFFF
+		if langID&0x03FF != langChinese {
+			continue
+		}
+		name := s.Name
+		if name == "" {
+			name = s.ID
+		}
+		out = append(out, imChoice{ID: s.ID, Name: name})
+	}
+	return out
+}

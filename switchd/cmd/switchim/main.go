@@ -25,7 +25,7 @@ import (
 	"switchd/internal/imcli"
 )
 
-const appVersion = "0.2.4"
+const appVersion = "0.2.5"
 
 var (
 	d        *daemon.Daemon
